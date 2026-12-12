@@ -18,7 +18,24 @@ import java.util.Map;
 /** Fichier config/citizendiscord/config.json (modifiable par FTP, puis /cdiscord reload). */
 public class DiscordConfig {
 
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    /** Une liste écrite à la main comme simple texte ("123" ou "123, 456") est acceptée comme liste. */
+    private static final java.lang.reflect.Type STRING_LIST = new com.google.gson.reflect.TypeToken<List<String>>() { }.getType();
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping()
+            .registerTypeAdapter(STRING_LIST, (com.google.gson.JsonDeserializer<List<String>>) (json, type, ctx) -> {
+                List<String> out = new ArrayList<>();
+                if (json == null || json.isJsonNull()) return out;
+                if (json.isJsonArray()) {
+                    for (com.google.gson.JsonElement e : json.getAsJsonArray()) {
+                        if (e != null && !e.isJsonNull()) out.add(e.getAsString());
+                    }
+                    return out;
+                }
+                for (String part : json.getAsString().split(",")) {
+                    if (!part.isBlank()) out.add(part.trim());
+                }
+                return out;
+            })
+            .create();
     private static DiscordConfig instance = new DiscordConfig();
 
     @SerializedName("whitelist_active")
@@ -148,7 +165,9 @@ public class DiscordConfig {
                 }
             }
         } catch (Exception e) {
-            CitizenDiscord.LOGGER.error("[CitizenDiscord] Impossible de lire config.json", e);
+            // ne JAMAIS réécrire par-dessus un fichier illisible : on perdrait le token du bot et les réglages
+            CitizenDiscord.LOGGER.error("[CitizenDiscord] config.json illisible ({}) : fichier laissé tel quel, corrigez-le puis /cdiscord reload", e.getMessage());
+            return;
         }
         save(); // réécrit le fichier pour ajouter les nouvelles options éventuelles
     }
