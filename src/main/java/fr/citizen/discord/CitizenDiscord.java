@@ -32,6 +32,7 @@ public class CitizenDiscord {
         DiscordConfig.load();
         WhitelistStore.load();
         ContestStore.load();
+        StreamerStore.load();
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
         NeoForge.EVENT_BUS.addListener(this::onServerStopping);
         NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
