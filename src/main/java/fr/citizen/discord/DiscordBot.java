@@ -557,7 +557,7 @@ public class DiscordBot {
         if (!running || gen != generation.get()) return;
         slashOk = registerSlashCommands();
         if (slashOk) {
-            CitizenDiscord.LOGGER.info("[CitizenDiscord] Commandes Discord /pseudo, /pseudo-voir et /pseudo-retirer à jour");
+            CitizenDiscord.LOGGER.info("[CitizenDiscord] Commandes Discord à jour (/pseudo, /pseudo-voir, /pseudo-retirer, /concours, /points, /concours-fin)");
             return;
         }
         if (attempt == 2) log("⚠️ Impossible de créer les commandes Discord (/pseudo…). Réinvite le bot avec la permission **applications.commands**. Nouvel essai chaque minute.");
@@ -588,6 +588,24 @@ public class DiscordBot {
             quoi.addProperty("description", "Quel pseudo retirer (les deux par défaut)");
             retOpts.add(quoi);
             all.add(command("pseudo-retirer", "Staff : délier le pseudo Minecraft d'un membre (le retire de la whitelist)", retOpts, true));
+
+            // concours : staff
+            JsonArray concoursOpts = new JsonArray();
+            concoursOpts.add(option(3, "titre", "Nom du concours", true, 1, 100));
+            JsonObject objectif = option(4, "objectif", "Points à atteindre (facultatif : sinon les barres suivent le premier)", false, 0, 0);
+            objectif.addProperty("min_value", 1);
+            concoursOpts.add(objectif);
+            all.add(command("concours", "Staff : lancer un concours avec un tableau des points dans ce salon", concoursOpts, true));
+
+            JsonArray pointsOpts = new JsonArray();
+            pointsOpts.add(option(6, "membre", "Le joueur qui gagne (ou perd) des points", true, 0, 0));
+            JsonObject pts = option(4, "points", "Nombre de points à ajouter (négatif pour en retirer)", true, 0, 0);
+            pts.addProperty("min_value", -100000);
+            pts.addProperty("max_value", 100000);
+            pointsOpts.add(pts);
+            all.add(command("points", "Staff : donner des points à un joueur dans le concours en cours", pointsOpts, true));
+
+            all.add(command("concours-fin", "Staff : terminer le concours en cours et annoncer le vainqueur", new JsonArray(), true));
 
             rest("PUT", "/applications/" + appId + "/guilds/" + cfg.idServeurDiscord + "/commands", all);
             return true;
@@ -699,7 +717,7 @@ public class DiscordBot {
             if (i.get("type").getAsInt() != 2) return;
             JsonObject data = i.getAsJsonObject("data");
             String name = str(data, "name");
-            if (!"pseudo".equals(name) && !"pseudo-voir".equals(name) && !"pseudo-retirer".equals(name)) return;
+            if (!List.of("pseudo", "pseudo-voir", "pseudo-retirer", "concours", "points", "concours-fin").contains(name)) return;
             defer(i); // répond tout de suite à Discord (« Citizen réfléchit… »), le vrai message arrive juste après
             JsonObject member = i.getAsJsonObject("member");
             if (member == null) { reply(i, "Utilise cette commande sur le serveur Discord Citizen."); return; }
@@ -712,6 +730,12 @@ public class DiscordBot {
                 case "pseudo-voir" -> {
                     if (!staff) { reply(i, "❌ Commande réservée au staff."); return; }
                     cmdVoir(i, opts.get("membre"));
+                }
+                case "concours", "points", "concours-fin" -> {
+                    if (!staff) { reply(i, "❌ Commande réservée au staff."); return; }
+                    if ("concours".equals(name)) cmdConcours(i, authorId, str(i, "channel_id"), opts);
+                    else if ("points".equals(name)) cmdPoints(i, authorId, opts);
+                    else cmdConcoursFin(i, authorId);
                 }
                 case "pseudo-retirer" -> {
                     if (!staff) { reply(i, "❌ Commande réservée au staff."); return; }
@@ -808,6 +832,151 @@ public class DiscordBot {
         reply(i, "❌ " + String.join(", ", all) + " délié(s) de <@" + targetId + "> et retiré(s) de la whitelist."
                 + " Le membre peut de nouveau utiliser /pseudo.");
         log("➖ <@" + authorId + "> a délié **" + String.join(", ", all) + "** de <@" + targetId + ">");
+    }
+
+    // ------------------------------------------------------------------ concours (/concours, /points, /concours-fin)
+
+    private static final int BAR = 12;
+    private static final int COLOR_RUNNING = 0xC9A227;
+    private static final int COLOR_ENDED = 0x8B1A1A;
+
+    private void cmdConcours(JsonObject i, String authorId, String channelId, Map<String, String> opts) throws Exception {
+        ContestStore.Contest running = ContestStore.current();
+        if (running != null) {
+            reply(i, "❌ Un concours est déjà en cours : **" + running.titre + "**. Termine-le d'abord avec `/concours-fin`.");
+            return;
+        }
+        String titre = opts.getOrDefault("titre", "Concours").trim();
+        if (titre.isEmpty()) titre = "Concours";
+        int objectif = parseInt(opts.get("objectif"), 0);
+        if (channelId == null) { reply(i, "❌ Salon introuvable."); return; }
+        ContestStore.Contest c = ContestStore.start(titre, objectif, channelId, authorId);
+        if (!showBoard(c, false)) {
+            ContestStore.end();
+            reply(i, "❌ Je n'arrive pas à écrire dans ce salon : donne au bot « Envoyer des messages » et « Intégrer des liens ».");
+            return;
+        }
+        reply(i, "✅ Concours **" + titre + "** lancé ! Ajoute des points avec `/points membre:@joueur points:10`.");
+        log("🏆 <@" + authorId + "> a lancé le concours **" + titre + "** dans <#" + channelId + ">");
+    }
+
+    private void cmdPoints(JsonObject i, String authorId, Map<String, String> opts) throws Exception {
+        ContestStore.Contest c = ContestStore.current();
+        if (c == null) { reply(i, "❌ Aucun concours en cours. Lance-en un avec `/concours`."); return; }
+        String memberId = opts.get("membre");
+        int points = parseInt(opts.get("points"), 0);
+        if (memberId == null || points == 0) { reply(i, "❌ Indique un membre et un nombre de points (négatif pour en retirer)."); return; }
+        int total = ContestStore.addPoints(memberId, points);
+        showBoard(ContestStore.current(), false);
+        String sign = points > 0 ? "+" + points : String.valueOf(points);
+        reply(i, "✅ " + sign + " point(s) pour <@" + memberId + "> → **" + total + "** au total.");
+        log("🏆 <@" + authorId + "> : " + sign + " point(s) pour <@" + memberId + "> (concours **" + c.titre + "**, total " + total + ")");
+    }
+
+    private void cmdConcoursFin(JsonObject i, String authorId) throws Exception {
+        ContestStore.Contest c = ContestStore.end();
+        if (c == null) { reply(i, "❌ Aucun concours en cours."); return; }
+        showBoard(c, true);
+        List<Map.Entry<String, Integer>> rank = c.ranking();
+        String text;
+        JsonArray ping = new JsonArray();
+        if (rank.isEmpty() || rank.get(0).getValue() == 0) {
+            text = "🏁 Le concours **" + c.titre + "** est terminé, sans vainqueur.";
+        } else {
+            int best = rank.get(0).getValue();
+            List<String> winners = new ArrayList<>();
+            for (Map.Entry<String, Integer> e : rank) {
+                if (e.getValue() != best) break;
+                winners.add("<@" + e.getKey() + ">");
+                ping.add(e.getKey());
+            }
+            text = "🏆 Le concours **" + c.titre + "** est terminé ! "
+                    + (winners.size() > 1 ? "Vainqueurs à égalité : " : "Vainqueur : ")
+                    + String.join(", ", winners) + " avec **" + best + "** point(s). Bravo !";
+        }
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("content", text);
+            JsonObject mentions = new JsonObject();
+            mentions.add("parse", new JsonArray());
+            mentions.add("users", ping);
+            body.add("allowed_mentions", mentions);
+            rest("POST", "/channels/" + c.channelId + "/messages", body);
+        } catch (Exception e) {
+            CitizenDiscord.LOGGER.warn("[CitizenDiscord] Annonce de fin de concours impossible : {}", e.getMessage());
+        }
+        reply(i, "✅ Concours **" + c.titre + "** terminé.");
+        log("🏁 <@" + authorId + "> a terminé le concours **" + c.titre + "**");
+    }
+
+    /** Affiche le tableau du concours : modifie le message existant, ou en publie un nouveau s'il a été supprimé. */
+    private boolean showBoard(ContestStore.Contest c, boolean ended) {
+        if (c == null) return false;
+        JsonObject body = new JsonObject();
+        JsonArray embeds = new JsonArray();
+        embeds.add(boardEmbed(c, ended));
+        body.add("embeds", embeds);
+        JsonObject mentions = new JsonObject();
+        mentions.add("parse", new JsonArray());
+        body.add("allowed_mentions", mentions);
+        if (c.messageId != null) {
+            try {
+                rest("PATCH", "/channels/" + c.channelId + "/messages/" + c.messageId, body);
+                return true;
+            } catch (Exception e) {
+                CitizenDiscord.LOGGER.info("[CitizenDiscord] Tableau du concours introuvable, nouveau message");
+            }
+        }
+        try {
+            JsonElement res = rest("POST", "/channels/" + c.channelId + "/messages", body);
+            if (!ended && res != null && res.isJsonObject()) ContestStore.setMessage(res.getAsJsonObject().get("id").getAsString());
+            return true;
+        } catch (Exception e) {
+            CitizenDiscord.LOGGER.warn("[CitizenDiscord] Tableau du concours impossible à publier : {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private static JsonObject boardEmbed(ContestStore.Contest c, boolean ended) {
+        List<Map.Entry<String, Integer>> rank = c.ranking();
+        int leader = rank.isEmpty() ? 0 : rank.get(0).getValue();
+        int ref = c.objectif > 0 ? c.objectif : Math.max(1, leader);
+
+        StringBuilder d = new StringBuilder();
+        if (c.objectif > 0) d.append("🎯 Objectif : **").append(c.objectif).append("** points\n\n");
+        if (rank.isEmpty()) {
+            d.append("*Aucun point pour l'instant.*");
+        } else {
+            String[] medals = {"🥇", "🥈", "🥉"};
+            int shown = Math.min(rank.size(), 25);
+            for (int n = 0; n < shown; n++) {
+                Map.Entry<String, Integer> e = rank.get(n);
+                int score = e.getValue();
+                int filled = (int) Math.round(Math.min(1.0, score / (double) ref) * BAR);
+                d.append(n < 3 ? medals[n] : "**" + (n + 1) + ".**").append(' ')
+                        .append("<@").append(e.getKey()).append(">\n")
+                        .append('`').append("█".repeat(filled)).append("░".repeat(BAR - filled)).append('`')
+                        .append(" **").append(score).append("** pt").append(score > 1 ? "s" : "");
+                if (c.objectif > 0) d.append(" · ").append(Math.min(100, score * 100 / c.objectif)).append(" %");
+                d.append("\n\n");
+            }
+            if (rank.size() > shown) d.append("*+ ").append(rank.size() - shown).append(" autre(s) participant(s)*");
+        }
+
+        JsonObject embed = new JsonObject();
+        embed.addProperty("title", "🏆 " + c.titre + (ended ? " — terminé" : ""));
+        embed.addProperty("description", d.toString().trim());
+        embed.addProperty("color", ended ? COLOR_ENDED : COLOR_RUNNING);
+        JsonObject footer = new JsonObject();
+        footer.addProperty("text", (ended ? "Concours terminé · " : "Concours en cours · ") + rank.size()
+                + " participant(s) · lancé le " + c.date);
+        embed.add("footer", footer);
+        return embed;
+    }
+
+    private static int parseInt(String s, int def) {
+        if (s == null) return def;
+        try { return Integer.parseInt(s.trim()); } catch (NumberFormatException e) { return def; }
     }
 
     /** Envoie un message privé au membre. @return false si ses MP sont fermés */
