@@ -1103,23 +1103,65 @@ public class DiscordBot {
             return;
         }
         String url = "https://www.twitch.tv/" + streamer.login;
-        String message;
+        // chaîne ajoutée à la main par le staff (/twitch-ajouter) : pas de membre Discord à citer
+        String who = streamer.discordId != null && streamer.discordId.matches("\\d{15,25}")
+                ? "<@" + streamer.discordId + ">" : "**" + streamer.login + "**";
+        JsonObject body = new JsonObject();
+        JsonObject embed = new JsonObject();
         if (live) {
+            String name = str(stream, "user_name");
+            if (name == null || name.isBlank()) name = streamer.login;
             String title = str(stream, "title");
             String game = str(stream, "game_name");
             String viewers = stream.has("viewer_count") ? stream.get("viewer_count").getAsString() : "?";
-            message = "🔴 " + streamer.login + " est en LIVE sur Twitch !\n"
-                    + (title == null || title.isBlank() ? "" : "🎮 " + title + "\n")
-                    + (game == null || game.isBlank() ? "" : "🕹️ " + game + "\n")
-                    + "👥 " + viewers + " spectateur(s)\n"
-                    + "👉 " + url;
+
+            body.addProperty("content", "🔴 " + who + " est en live sur Twitch !");
+            embed.addProperty("title", title == null || title.isBlank() ? name + " est en live !" : title);
+            embed.addProperty("url", url);
+            embed.addProperty("color", 0x9146FF);
+            JsonObject author = new JsonObject();
+            author.addProperty("name", name + " est en LIVE");
+            author.addProperty("url", url);
+            embed.add("author", author);
+            JsonArray fields = new JsonArray();
+            if (game != null && !game.isBlank()) fields.add(field("🎮 Jeu", game));
+            fields.add(field("👥 Spectateurs", viewers));
+            embed.add("fields", fields);
+            String thumb = str(stream, "thumbnail_url");
+            if (thumb != null && !thumb.isBlank()) {
+                JsonObject image = new JsonObject();
+                // le paramètre évite que Discord réutilise un ancien aperçu en cache
+                image.addProperty("url", thumb.replace("{width}", "1280").replace("{height}", "720") + "?t=" + System.currentTimeMillis() / 1000);
+                embed.add("image", image);
+            }
+            String started = str(stream, "started_at");
+            if (started != null) embed.addProperty("timestamp", started);
+            JsonObject footer = new JsonObject();
+            footer.addProperty("text", "Twitch · Citizen");
+            embed.add("footer", footer);
+
+            // bouton « Regarder le live »
+            JsonObject button = new JsonObject();
+            button.addProperty("type", 2);
+            button.addProperty("style", 5);
+            button.addProperty("label", "Regarder le live");
+            button.addProperty("url", url);
+            JsonArray buttons = new JsonArray();
+            buttons.add(button);
+            JsonObject row = new JsonObject();
+            row.addProperty("type", 1);
+            row.add("components", buttons);
+            JsonArray components = new JsonArray();
+            components.add(row);
+            body.add("components", components);
         } else {
-            message = streamer.login + " a terminé son live Twitch.\n"
-                    + "Merci à ceux qui étaient présents !\n👉 " + url;
+            embed.addProperty("description", "⚫ " + who + " a terminé son live.\nMerci à ceux qui étaient présents !");
+            embed.addProperty("color", 0x4B4B4B);
         }
+        JsonArray embeds = new JsonArray();
+        embeds.add(embed);
+        body.add("embeds", embeds);
         try {
-            JsonObject body = new JsonObject();
-            body.addProperty("content", message);
             JsonObject mentions = new JsonObject();
             mentions.add("parse", new JsonArray());
             body.add("allowed_mentions", mentions);
@@ -1127,6 +1169,14 @@ public class DiscordBot {
         } catch (Exception e) {
             CitizenDiscord.LOGGER.warn("[CitizenDiscord] Publication Twitch impossible dans le salon configuré (vérifie les permissions du bot).");
         }
+    }
+
+    private static JsonObject field(String name, String value) {
+        JsonObject f = new JsonObject();
+        f.addProperty("name", name);
+        f.addProperty("value", value);
+        f.addProperty("inline", true);
+        return f;
     }
 
     private void cmdPseudo(JsonObject i, JsonObject author, String authorId, boolean staff, Map<String, String> opts) throws Exception {
