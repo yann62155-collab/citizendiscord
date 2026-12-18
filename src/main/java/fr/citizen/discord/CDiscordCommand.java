@@ -77,6 +77,9 @@ public final class CDiscordCommand {
         if (c.roleNouveauxActif) ok(ctx, "§7Rôle des nouveaux : §f" + c.nomRoleNouveaux
                 + (bot != null && bot.newRoleId() != null ? " §8(" + bot.newRoleId() + ")" : " §c(introuvable)"));
         ok(ctx, "§7Joueurs whitelistés : §f" + WhitelistStore.all().size());
+        if (bot != null && bot.isConnected()) ok(ctx, "§7Lives Twitch : " + (bot.presenceActive()
+                ? "§adétectés via Discord (statut « En live »)"
+                : "§ccoche PRESENCE INTENT sur le portail développeur Discord"));
         return 1;
     }
 

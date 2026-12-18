@@ -27,6 +27,9 @@ public class DiscordBot {
     private static final String API = "https://discord.com/api/v10";
     private static final String GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
     private static final int INTENTS = 1 | 2 | 4096; // GUILDS | GUILD_MEMBERS | DIRECT_MESSAGES
+    private static final int INTENT_PRESENCES = 256;   // statut « En live » des membres
+    /** Retiré tout seul si Discord refuse la permission « Presence » du bot. */
+    private volatile boolean presenceIntent = true;
     private static final Pattern MC_NAME = Pattern.compile("^[A-Za-z0-9_]{3,16}$");
     private static final Pattern IN_BRACKETS = Pattern.compile("[\\[(]\\s*([A-Za-z0-9_]{3,16})\\s*[\\])]");
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_]{3,16}");
@@ -343,6 +346,14 @@ public class DiscordBot {
         public CompletionStage<?> onClose(WebSocket webSocket, int code, String reason) {
             if (!current()) return null;
             connected = false;
+            if ((code == 4014 || code == 4013) && presenceIntent) {
+                // la permission « Presence » n'est pas cochée : le reste du bot fonctionne sans
+                presenceIntent = false;
+                error("Lives Twitch : coche « PRESENCE INTENT » (portail développeur Discord → Bot) pour détecter les lives");
+                log("⚠️ Pour annoncer les lives automatiquement, coche **PRESENCE INTENT** sur le portail développeur Discord (Bot → Privileged Gateway Intents), puis `/cdiscord reload` en jeu.");
+                scheduleReconnect(gen, 1);
+                return null;
+            }
             String fatal = switch (code) {
                 case 4004 -> "Token du bot refusé par Discord : vérifie token_bot puis /cdiscord reload";
                 case 4013, 4014 -> "Intent refusé : active « SERVER MEMBERS INTENT » (portail développeur → Bot → Save) puis /cdiscord reload";
@@ -424,7 +435,7 @@ public class DiscordBot {
         props.addProperty("device", "citizendiscord");
         JsonObject d = new JsonObject();
         d.addProperty("token", cfg.tokenBot.trim());
-        d.addProperty("intents", INTENTS);
+        d.addProperty("intents", INTENTS | (presenceIntent ? INTENT_PRESENCES : 0));
         d.add("properties", props);
         JsonObject o = new JsonObject();
         o.addProperty("op", 2);
@@ -452,7 +463,10 @@ public class DiscordBot {
             }
             case "GUILD_MEMBER_UPDATE" -> {
                 JsonObject o = d.getAsJsonObject();
-                if (cfg.idServeurDiscord.equals(str(o, "guild_id"))) exec.execute(() -> applyMember(o, true));
+                if (cfg.idServeurDiscord.equals(str(o, "guild_id"))) {
+                    if (o.has("user")) checkedNonStreamers.remove(o.getAsJsonObject("user").get("id").getAsString());
+                    exec.execute(() -> applyMember(o, true));
+                }
             }
             case "GUILD_MEMBER_ADD" -> {
                 JsonObject o = d.getAsJsonObject();
@@ -470,6 +484,19 @@ public class DiscordBot {
                         StreamerStore.remove(id);
                         StreamerStore.unmarkWelcomeSent(id);
                     });
+                }
+            }
+            case "PRESENCE_UPDATE" -> {
+                JsonObject o = d.getAsJsonObject();
+                if (cfg.idServeurDiscord.equals(str(o, "guild_id"))) exec.execute(() -> onPresence(o));
+            }
+            case "GUILD_CREATE" -> {
+                JsonObject o = d.getAsJsonObject();
+                if (cfg.idServeurDiscord.equals(str(o, "id")) && o.has("presences")) {
+                    for (JsonElement e : o.getAsJsonArray("presences")) {
+                        JsonObject pr = e.getAsJsonObject();
+                        exec.execute(() -> onPresence(pr));
+                    }
                 }
             }
             case "INTERACTION_CREATE" -> {
@@ -814,7 +841,8 @@ public class DiscordBot {
             return;
         }
         if (!twitch.isConfigured()) {
-            reply(interaction, "❌ Twitch non configuré. Renseigne le Client ID et le Client Secret du bot.");
+            reply(interaction, "❌ Sans clés Twitch, le bot ne peut suivre que les chaînes de membres du Discord. "
+                    + "Utilise plutôt `/streameur membre:@…` : le live sera détecté dès que le membre a relié Twitch à son compte Discord.");
             return;
         }
         JsonObject profile = twitch.userProfile(login);
@@ -832,8 +860,8 @@ public class DiscordBot {
         String key = login.toLowerCase(Locale.ROOT);
         validatedTwitchLogins.add(key);
         invalidTwitchLogins.remove(key);
-        reply(interaction, "✅ La chaîne **" + login + "** est maintenant suivie par Citizen.\\n"
-                + "Aucun rôle Discord attribué et aucun message privé envoyé au streameur.\\n"
+        reply(interaction, "✅ La chaîne **" + login + "** est maintenant suivie par Citizen.\n"
+                + "Aucun rôle Discord attribué et aucun message privé envoyé au streameur.\n"
                 + "Les annonces de début et de fin de live fonctionneront automatiquement.");
         log("🎥 <@" + staffId + "> a ajouté manuellement la chaîne Twitch **" + login + "** (sans contacter le streameur).");
     }
@@ -913,14 +941,14 @@ public class DiscordBot {
         if (StreamerStore.markWelcomeSent(id)) {
             boolean staffGranted = staffGrantedStreamers.contains(id);
             String message = staffGranted
-                    ? "🎥 **Le staff de Citizen t'a attribué le rôle STREAMEUR !**\\n\\n"
-                      + "Tu es maintenant reconnu comme streameur sur le Discord Citizen.\\n\\n"
-                      + "Pour connecter ta chaîne, réponds simplement à ce message privé avec ton **pseudo Twitch** (sans @, ou le lien de ta chaîne).\\n"
-                      + "Le bot récupérera automatiquement les informations publiques de ta chaîne et annoncera tes débuts et fins de live.\\n\\n"
+                    ? "🎥 **Le staff de Citizen t'a attribué le rôle STREAMEUR !**\n\n"
+                      + "Tu es maintenant reconnu comme streameur sur le Discord Citizen.\n\n"
+                      + "Pour connecter ta chaîne, réponds simplement à ce message privé avec ton **pseudo Twitch** (sans @, ou le lien de ta chaîne).\n"
+                      + "Le bot récupérera automatiquement les informations publiques de ta chaîne et annoncera tes débuts et fins de live.\n\n"
                       + "Tu n'as rien d'autre à faire : transmets uniquement ton pseudo Twitch."
-                    : "🎥 Tu as reçu le rôle **STREAMEUR** de Citizen !\\n\\n"
-                      + "Pour inscrire ta chaîne, réponds simplement à ce message privé avec ton pseudo Twitch (sans @).\\n\\n"
-                      + "Tu peux envoyer un nouveau pseudo à tout moment pour modifier ta chaîne, ou écrire **supprimer** pour retirer ton inscription.\\n"
+                    : "🎥 Tu as reçu le rôle **STREAMEUR** de Citizen !\n\n"
+                      + "Pour inscrire ta chaîne, réponds simplement à ce message privé avec ton pseudo Twitch (sans @).\n\n"
+                      + "Tu peux envoyer un nouveau pseudo à tout moment pour modifier ta chaîne, ou écrire **supprimer** pour retirer ton inscription.\n"
                       + "Le bot annoncera automatiquement le début et la fin de tes lives dans le salon Citizen dédié.";
             if (!sendPrivate(id, message)) StreamerStore.unmarkWelcomeSent(id);
             else staffGrantedStreamers.remove(id);
@@ -1049,19 +1077,20 @@ public class DiscordBot {
                 String imageUrl = str(profile, "profile_image_url");
                 String views = profile.has("view_count") ? profile.get("view_count").getAsString() : null;
                 if (description != null && description.length() > 350) description = description.substring(0, 347) + "...";
-                StringBuilder recap = new StringBuilder("✅ **Ta chaîne Twitch est enregistrée !**\\n\\n");
-                recap.append("🎥 **").append(displayName == null ? login : displayName).append("**\\n");
-                recap.append("🔗 ").append(channelUrl).append("\\n");
-                if (description != null && !description.isBlank()) recap.append("📝 ").append(description).append("\\n");
-                if (broadcasterType != null && !broadcasterType.isBlank()) recap.append("🏷️ Statut : ").append(broadcasterType).append("\\n");
-                if (views != null) recap.append("👁️ Vues de la chaîne : ").append(views).append("\\n");
-                if (createdAt != null) recap.append("📅 Création : ").append(createdAt.substring(0, Math.min(10, createdAt.length()))).append("\\n");
-                if (imageUrl != null && !imageUrl.isBlank()) recap.append("🖼️ Photo de profil : ").append(imageUrl).append("\\n");
-                recap.append("\\nCitizen annoncera automatiquement tes débuts et fins de live. Tu n'as rien d'autre à transmettre.");
+                StringBuilder recap = new StringBuilder("✅ **Ta chaîne Twitch est enregistrée !**\n\n");
+                recap.append("🎥 **").append(displayName == null ? login : displayName).append("**\n");
+                recap.append("🔗 ").append(channelUrl).append("\n");
+                if (description != null && !description.isBlank()) recap.append("📝 ").append(description).append("\n");
+                if (broadcasterType != null && !broadcasterType.isBlank()) recap.append("🏷️ Statut : ").append(broadcasterType).append("\n");
+                if (views != null) recap.append("👁️ Vues de la chaîne : ").append(views).append("\n");
+                if (createdAt != null) recap.append("📅 Création : ").append(createdAt.substring(0, Math.min(10, createdAt.length()))).append("\n");
+                if (imageUrl != null && !imageUrl.isBlank()) recap.append("🖼️ Photo de profil : ").append(imageUrl).append("\n");
+                recap.append("\nCitizen annoncera automatiquement tes débuts et fins de live. Tu n'as rien d'autre à transmettre.");
                 sendPrivate(discordId, recap.toString());
             } else {
                 sendPrivate(discordId, "✅ Ta chaîne Twitch est bien enregistrée : " + channelUrl
-                        + "\n\nLa détection automatique des lives sera activée dès que la connexion Twitch du serveur sera configurée. Tu n'auras pas besoin de refaire ton inscription.");
+                        + "\n\nPour que Citizen annonce tes lives tout seul, relie ta chaîne Twitch à ton compte Discord : "
+                        + "**Paramètres utilisateur → Connexions → Twitch**. Quand tu lances un live, Discord affiche « En live » sur ton profil et le bot l'annonce.");
             }
         } catch (Exception e) {
             CitizenDiscord.LOGGER.warn("[CitizenDiscord] Traitement du message privé streameur impossible", e);
@@ -1097,6 +1126,99 @@ public class DiscordBot {
         }
     }
 
+    // ------------------------------------------------------------------ lives détectés via Discord (statut « En live »)
+
+    private static final Pattern TWITCH_URL = Pattern.compile("twitch\\.tv/([A-Za-z0-9_]{1,25})", Pattern.CASE_INSENSITIVE);
+    private final Map<String, ScheduledFuture<?>> pendingLiveEnd = new ConcurrentHashMap<>();
+    private final Set<String> checkedNonStreamers = ConcurrentHashMap.newKeySet();
+
+    public boolean presenceActive() { return presenceIntent; }
+
+    /**
+     * Discord affiche « En live » sur le profil d'un membre qui a relié Twitch à son compte.
+     * Le bot lit ce statut : aucune clé Twitch n'est nécessaire.
+     */
+    private void onPresence(JsonObject p) {
+        try {
+            JsonObject user = p.getAsJsonObject("user");
+            if (user == null || !user.has("id")) return;
+            String userId = user.get("id").getAsString();
+
+            JsonObject activity = null;
+            String login = null;
+            if (p.has("activities") && p.get("activities").isJsonArray()) {
+                for (JsonElement e : p.getAsJsonArray("activities")) {
+                    JsonObject a = e.getAsJsonObject();
+                    if (!a.has("type") || a.get("type").getAsInt() != 1) continue;
+                    Matcher m = TWITCH_URL.matcher(String.valueOf(str(a, "url")));
+                    if (m.find()) { activity = a; login = m.group(1); break; }
+                }
+            }
+
+            StreamerStore.Streamer s = StreamerStore.findByDiscord(userId);
+            if (activity == null) {
+                // fin de live : on attend 5 min pour ne pas annoncer une fin si Discord se reconnecte juste
+                if (s == null || !Boolean.TRUE.equals(s.live) || twitch.isConfigured()) return;
+                pendingLiveEnd.computeIfAbsent(userId, id -> exec.schedule(() -> {
+                    pendingLiveEnd.remove(id);
+                    StreamerStore.Streamer cur = StreamerStore.findByDiscord(id);
+                    if (cur == null || !Boolean.TRUE.equals(cur.live)) return;
+                    StreamerStore.updateLive(id, false);
+                    announceTwitchState(cur, false, null);
+                }, 5, TimeUnit.MINUTES));
+                return;
+            }
+
+            ScheduledFuture<?> end = pendingLiveEnd.remove(userId);
+            if (end != null) end.cancel(false);
+
+            if (s == null) {
+                // membre pas encore inscrit : on l'inscrit seul s'il a le rôle STREAMEUR
+                if (checkedNonStreamers.contains(userId) || !hasStreamerRole(userId)) {
+                    checkedNonStreamers.add(userId);
+                    return;
+                }
+                s = StreamerStore.register(userId, login);
+                if (s == null) return; // chaîne déjà liée à un autre membre
+            } else if (!login.equalsIgnoreCase(s.login)) {
+                StreamerStore.Streamer other = StreamerStore.findByLogin(login);
+                if (other != null && !other.discordId.equals(userId)) return;
+                s = StreamerStore.register(userId, login);
+                if (s == null) return;
+            }
+
+            Boolean previous = s.live;
+            if (Boolean.TRUE.equals(previous)) return;
+            StreamerStore.updateLive(userId, true);
+            announceTwitchState(s, true, streamFromActivity(login, activity));
+        } catch (Exception e) {
+            CitizenDiscord.LOGGER.warn("[CitizenDiscord] Statut de live illisible : {}", e.getMessage());
+        }
+    }
+
+    private boolean hasStreamerRole(String userId) {
+        if (cfg.idRoleStreameur == null || cfg.idRoleStreameur.isBlank()) return false;
+        JsonObject member = fetchMember(userId);
+        if (member == null || !member.has("roles")) return false;
+        for (JsonElement r : member.getAsJsonArray("roles")) if (cfg.idRoleStreameur.equals(r.getAsString())) return true;
+        return false;
+    }
+
+    /** Met les infos du statut Discord sous la même forme que l'API Twitch. */
+    private static JsonObject streamFromActivity(String login, JsonObject a) {
+        JsonObject stream = new JsonObject();
+        stream.addProperty("user_name", login);
+        String title = str(a, "details");
+        if (title != null) stream.addProperty("title", title);
+        String game = str(a, "state");
+        if (game != null) stream.addProperty("game_name", game);
+        stream.addProperty("thumbnail_url", "https://static-cdn.jtvnw.net/previews-ttv/live_user_"
+                + login.toLowerCase(Locale.ROOT) + "-{width}x{height}.jpg");
+        long started = a.has("created_at") ? a.get("created_at").getAsLong() : System.currentTimeMillis();
+        stream.addProperty("started_at", java.time.Instant.ofEpochMilli(started).toString());
+        return stream;
+    }
+
     private void announceTwitchState(StreamerStore.Streamer streamer, boolean live, JsonObject stream) {
         if (cfg.idSalonAnnoncesLive == null || !cfg.idSalonAnnoncesLive.matches("\\d{15,25}")) {
             CitizenDiscord.LOGGER.warn("[CitizenDiscord] id_salon_annonces_live est invalide : annonces Twitch ignorées.");
@@ -1113,7 +1235,7 @@ public class DiscordBot {
             if (name == null || name.isBlank()) name = streamer.login;
             String title = str(stream, "title");
             String game = str(stream, "game_name");
-            String viewers = stream.has("viewer_count") ? stream.get("viewer_count").getAsString() : "?";
+            String viewers = stream.has("viewer_count") ? stream.get("viewer_count").getAsString() : null;
 
             body.addProperty("content", "🔴 " + who + " est en live sur Twitch !");
             embed.addProperty("title", title == null || title.isBlank() ? name + " est en live !" : title);
@@ -1125,8 +1247,8 @@ public class DiscordBot {
             embed.add("author", author);
             JsonArray fields = new JsonArray();
             if (game != null && !game.isBlank()) fields.add(field("🎮 Jeu", game));
-            fields.add(field("👥 Spectateurs", viewers));
-            embed.add("fields", fields);
+            if (viewers != null) fields.add(field("👥 Spectateurs", viewers));
+            if (!fields.isEmpty()) embed.add("fields", fields);
             String thumb = str(stream, "thumbnail_url");
             if (thumb != null && !thumb.isBlank()) {
                 JsonObject image = new JsonObject();
