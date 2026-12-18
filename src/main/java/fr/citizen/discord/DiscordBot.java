@@ -915,7 +915,7 @@ public class DiscordBot {
         handleStreamerMember(updated);
 
         reply(interaction, "✅ Le rôle **STREAMEUR** a été attribué à <@" + targetId + ">." 
-                + " Le bot lui a envoyé les instructions pour connecter sa chaîne Twitch.");
+                + " Ses lives seront annoncés automatiquement (sa chaîne Twitch doit être reliée à son compte Discord).");
         log("🎥 <@" + staffId + "> a activé le statut **STREAMEUR** de <@" + targetId + ">.");
     }
 
@@ -940,16 +940,13 @@ public class DiscordBot {
         }
         if (StreamerStore.markWelcomeSent(id)) {
             boolean staffGranted = staffGrantedStreamers.contains(id);
-            String message = staffGranted
+            String message = (staffGranted
                     ? "🎥 **Le staff de Citizen t'a attribué le rôle STREAMEUR !**\n\n"
-                      + "Tu es maintenant reconnu comme streameur sur le Discord Citizen.\n\n"
-                      + "Pour connecter ta chaîne, réponds simplement à ce message privé avec ton **pseudo Twitch** (sans @, ou le lien de ta chaîne).\n"
-                      + "Le bot récupérera automatiquement les informations publiques de ta chaîne et annoncera tes débuts et fins de live.\n\n"
-                      + "Tu n'as rien d'autre à faire : transmets uniquement ton pseudo Twitch."
-                    : "🎥 Tu as reçu le rôle **STREAMEUR** de Citizen !\n\n"
-                      + "Pour inscrire ta chaîne, réponds simplement à ce message privé avec ton pseudo Twitch (sans @).\n\n"
-                      + "Tu peux envoyer un nouveau pseudo à tout moment pour modifier ta chaîne, ou écrire **supprimer** pour retirer ton inscription.\n"
-                      + "Le bot annoncera automatiquement le début et la fin de tes lives dans le salon Citizen dédié.";
+                    : "🎥 Tu as reçu le rôle **STREAMEUR** de Citizen !\n\n")
+                    + "Tes lives Twitch seront annoncés automatiquement dans le salon Citizen dédié : tu n'as rien à envoyer.\n\n"
+                    + "Une seule condition : ta chaîne Twitch doit être reliée à ton compte Discord "
+                    + "(**Paramètres utilisateur → Connexions → Twitch**). C'est grâce à elle que Discord affiche « En live » "
+                    + "sur ton profil, et que le bot trouve ta chaîne.";
             if (!sendPrivate(id, message)) StreamerStore.unmarkWelcomeSent(id);
             else staffGrantedStreamers.remove(id);
         }
