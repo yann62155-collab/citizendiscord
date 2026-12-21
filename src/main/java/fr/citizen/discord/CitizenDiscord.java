@@ -36,6 +36,40 @@ public class CitizenDiscord {
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
         NeoForge.EVENT_BUS.addListener(this::onServerStopping);
         NeoForge.EVENT_BUS.addListener(this::onRegisterCommands);
+        NeoForge.EVENT_BUS.addListener(this::onServerTick);
+        NeoForge.EVENT_BUS.addListener(this::onLogin);
+    }
+
+    private int voiceTicks;
+
+    /** Toutes les 2 secondes : positions des joueurs pour le chat de proximité Discord. */
+    private void onServerTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        if (++voiceTicks < 40) return;
+        voiceTicks = 0;
+        DiscordBot b = bot;
+        ProximityVoice voice = b == null ? null : b.proximity();
+        if (voice == null || !voice.ready()) return;
+        List<ProximityVoice.Pos> positions = new java.util.ArrayList<>();
+        for (ServerPlayer p : event.getServer().getPlayerList().getPlayers()) {
+            if (p.isSpectator() || !p.isAlive()) continue;
+            positions.add(new ProximityVoice.Pos(p.getGameProfile().getName(), p.level().dimension().location().toString(),
+                    p.getX(), p.getY(), p.getZ()));
+        }
+        voice.update(positions);
+    }
+
+    /** À la connexion : rappel du chat vocal Discord pour ceux qui n'y sont pas. */
+    private void onLogin(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        DiscordBot b = bot;
+        ProximityVoice voice = b == null ? null : b.proximity();
+        if (voice == null || !voice.ready() || voice.inVoice(player.getGameProfile().getName())) return;
+        String link = voice.lobbyLink();
+        if (link == null) return;
+        player.sendSystemMessage(Component.literal("§6🎙 Chat vocal de proximité : §erejoins le salon vocal sur Discord : ")
+                .append(Component.literal(link).withStyle(Style.EMPTY.withColor(ChatFormatting.AQUA).withUnderlined(true)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, link))
+                        .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Ouvrir Discord"))))));
     }
 
     public static MinecraftServer server() { return server; }

@@ -26,7 +26,7 @@ public class DiscordBot {
 
     private static final String API = "https://discord.com/api/v10";
     private static final String GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
-    private static final int INTENTS = 1 | 2 | 4096; // GUILDS | GUILD_MEMBERS | DIRECT_MESSAGES
+    private static final int INTENTS = 1 | 2 | 128 | 4096; // GUILDS | GUILD_MEMBERS | GUILD_VOICE_STATES | DIRECT_MESSAGES
     private static final int INTENT_PRESENCES = 256;   // statut « En live » des membres
     /** Retiré tout seul si Discord refuse la permission « Presence » du bot. */
     private volatile boolean presenceIntent = true;
@@ -78,6 +78,10 @@ public class DiscordBot {
     private volatile String appId;
     private volatile String botName = "?";
     private ScheduledFuture<?> heartbeat;
+    /** Chat de proximité Discord (null si désactivé). */
+    private volatile ProximityVoice proximity;
+
+    public ProximityVoice proximity() { return proximity; }
     /** Discord a répondu au dernier battement de cœur ? Sinon la connexion est morte : on se reconnecte. */
     private volatile boolean acked = true;
     private volatile long lastAttempt;
@@ -129,6 +133,7 @@ public class DiscordBot {
         exec.shutdownNow();
         interactions.shutdownNow();
         twitchExec.shutdownNow();
+        if (proximity != null) proximity.stop();
     }
 
     private void watchdog() {
@@ -449,6 +454,9 @@ public class DiscordBot {
                 JsonObject o = d.getAsJsonObject();
                 appId = o.getAsJsonObject("application").get("id").getAsString();
                 botName = o.getAsJsonObject("user").get("username").getAsString();
+                String botId = o.getAsJsonObject("user").get("id").getAsString();
+                if (cfg.vocalActif && proximity == null) proximity = new ProximityVoice(this, cfg);
+                if (proximity != null) proximity.setup(botId);
                 connected = true;
                 lastError = "aucune";
                 CitizenDiscord.LOGGER.info("[CitizenDiscord] Bot Discord connecté : {}", botName);
@@ -492,12 +500,19 @@ public class DiscordBot {
             }
             case "GUILD_CREATE" -> {
                 JsonObject o = d.getAsJsonObject();
+                if (cfg.idServeurDiscord.equals(str(o, "id")) && o.has("voice_states") && proximity != null) {
+                    proximity.initialVoiceStates(o.getAsJsonArray("voice_states"));
+                }
                 if (cfg.idServeurDiscord.equals(str(o, "id")) && o.has("presences")) {
                     for (JsonElement e : o.getAsJsonArray("presences")) {
                         JsonObject pr = e.getAsJsonObject();
                         exec.execute(() -> onPresence(pr));
                     }
                 }
+            }
+            case "VOICE_STATE_UPDATE" -> {
+                JsonObject o = d.getAsJsonObject();
+                if (cfg.idServeurDiscord.equals(str(o, "guild_id")) && proximity != null) proximity.onVoiceState(o);
             }
             case "INTERACTION_CREATE" -> {
                 JsonObject o = d.getAsJsonObject();
@@ -675,6 +690,8 @@ public class DiscordBot {
             pointsOpts.add(pts);
             all.add(command("points", "Staff : donner des points à un joueur dans le concours en cours", pointsOpts, true));
 
+            if (cfg.vocalActif) all.add(command("vocal", "Créer ton chat vocal de proximité (les joueurs proches en jeu te rejoignent)", new JsonArray(), false));
+
             all.add(command("concours-fin", "Staff : terminer le concours en cours et annoncer le vainqueur", new JsonArray(), true));
 
             rest("PUT", "/applications/" + appId + "/guilds/" + cfg.idServeurDiscord + "/commands", all);
@@ -784,8 +801,17 @@ public class DiscordBot {
 
     private void handleInteraction(JsonObject i) {
         try {
-            if (i.get("type").getAsInt() != 2) return;
+            int itype = i.get("type").getAsInt();
             JsonObject data = i.getAsJsonObject("data");
+            JsonObject clicker = i.getAsJsonObject("member");
+            String clickerId = clicker != null && clicker.has("user") ? clicker.getAsJsonObject("user").get("id").getAsString() : null;
+            // bouton « Créer un chat vocal » et commande /vocal
+            if (proximity != null && clickerId != null && ((itype == 3 && ProximityVoice.BUTTON_ID.equals(str(data, "custom_id")))
+                    || (itype == 2 && "vocal".equals(str(data, "name"))))) {
+                proximity.onButton(i, clickerId);
+                return;
+            }
+            if (itype != 2) return;
             String name = str(data, "name");
             if (!List.of("pseudo", "pseudo-voir", "pseudo-retirer", "streameur", "twitch-ajouter", "concours", "points", "concours-fin").contains(name)) return;
             defer(i); // répond tout de suite à Discord (« Citizen réfléchit… »), le vrai message arrive juste après
@@ -1529,6 +1555,8 @@ public class DiscordBot {
     }
 
     /** Envoie un message privé au membre. @return false si ses MP sont fermés */
+    boolean sendPrivatePublic(String userId, String content) { return sendPrivate(userId, content); }
+
     private boolean sendPrivate(String userId, String content) {
         try {
             JsonObject open = new JsonObject();
@@ -1577,7 +1605,7 @@ public class DiscordBot {
         }
     }
 
-    private JsonElement rest(String method, String path, JsonElement body) throws Exception {
+    JsonElement rest(String method, String path, JsonElement body) throws Exception {
         for (int attempt = 0; attempt < 3; attempt++) {
             HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(API + path))
                     .timeout(Duration.ofSeconds(20))
@@ -1598,7 +1626,7 @@ public class DiscordBot {
         throw new IllegalStateException("trop de requêtes (rate limit Discord)");
     }
 
-    private static String str(JsonObject o, String key) {
+    static String str(JsonObject o, String key) {
         return o != null && o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : null;
     }
 }

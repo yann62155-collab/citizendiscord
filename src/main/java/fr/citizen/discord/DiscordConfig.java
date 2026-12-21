@@ -122,6 +122,32 @@ public class DiscordConfig {
         return m;
     }
 
+    /**
+     * Chat vocal de proximité par Discord (PC et console) : chaque joueur a son salon vocal privé,
+     * les joueurs proches en jeu sont réunis automatiquement dans le même salon.
+     * Le bot a besoin des permissions « Gérer les salons » et « Déplacer des membres ».
+     */
+    @SerializedName("vocal_proximite_actif")
+    public boolean vocalActif = true;
+    @SerializedName("vocal_distance")
+    public double vocalDistance = 20;
+    /** Distance à laquelle un groupe se sépare (un peu plus grande, pour éviter les va-et-vient). */
+    @SerializedName("vocal_distance_separation")
+    public double vocalDistanceSeparation = 26;
+    @SerializedName("vocal_nom_categorie")
+    public String vocalCategorie = "🔊 Chat de proximité";
+    @SerializedName("vocal_nom_salon_accueil")
+    public String vocalSalonAccueil = "🎙️ Rejoindre la proximité";
+    @SerializedName("vocal_nom_salon_texte")
+    public String vocalSalonTexte = "🎙️・chat-vocal";
+    @SerializedName("vocal_message_bouton")
+    public String vocalMessageBouton = "## 🎙️ Chat vocal de proximité\n"
+            + "Clique sur **Créer un chat vocal** (ou rejoins le salon **🎙️ Rejoindre la proximité**) : tu reçois ton salon vocal privé.\n"
+            + "En jeu, les joueurs proches de toi te rejoignent automatiquement dans ton salon, et repartent quand vous vous éloignez.\n"
+            + "Fonctionne sur **PC** et sur **console / téléphone** (Discord sur ton téléphone). Ton pseudo doit être lié avec `/pseudo`.";
+    @SerializedName("vocal_suppression_salon_vide_secondes")
+    public int vocalSuppressionSecondes = 120;
+
     @SerializedName("message_prive_lien")
     public String messagePriveLien = "⚜️ Le staff de **Citizen** a lié ton compte Minecraft **%pseudo%** (%plateforme%) à ton Discord.";
 
