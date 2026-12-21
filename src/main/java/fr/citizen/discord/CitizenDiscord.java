@@ -44,6 +44,17 @@ public class CitizenDiscord {
 
     /** Toutes les 2 secondes : positions des joueurs pour le chat de proximité Discord. */
     private void onServerTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        DiscordBot rb = bot;
+        VoiceRelay relay = rb == null ? null : rb.relay();
+        if (relay != null && voiceTicks % 10 == 0) {
+            List<VoiceRelay.Player> all = new java.util.ArrayList<>();
+            for (ServerPlayer p : event.getServer().getPlayerList().getPlayers()) {
+                if (p.isSpectator() || !p.isAlive()) continue;
+                all.add(new VoiceRelay.Player(p.getUUID(), p.getGameProfile().getName(), p.level().dimension().location().toString(),
+                        p.getX(), p.getEyeY(), p.getZ()));
+            }
+            relay.updatePlayers(all);
+        }
         if (++voiceTicks < 40) return;
         voiceTicks = 0;
         DiscordBot b = bot;

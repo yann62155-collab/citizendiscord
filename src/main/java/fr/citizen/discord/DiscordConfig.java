@@ -146,6 +146,13 @@ public class DiscordConfig {
             + "En jeu, les joueurs proches de toi te rejoignent automatiquement dans ton salon, et repartent quand vous vous éloignez.\n"
             + "Sur **Xbox / PlayStation** : rejoins simplement le salon **🎙️ Rejoindre la proximité** (depuis Discord sur la console, ou depuis ton téléphone puis « Rejoindre sur Xbox / PlayStation »), le bot t'emmène dans ton salon.\n"
             + "Fonctionne aussi sur **PC** et **téléphone**. Ton pseudo doit être lié avec `/pseudo`.";
+    /**
+     * Codes (tokens) des bots vocaux « Citizen Voix 1, 2… » : ils rejoignent automatiquement les salons
+     * de proximité et y font entendre les joueurs PC proches (micro de Citizen Voix). Un bot par salon occupé.
+     */
+    @SerializedName("vocal_bots_tokens")
+    public List<String> vocalBots = new ArrayList<>();
+
     @SerializedName("vocal_suppression_salon_vide_secondes")
     public int vocalSuppressionSecondes = 120;
 

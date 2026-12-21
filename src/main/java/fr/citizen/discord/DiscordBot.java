@@ -82,6 +82,11 @@ public class DiscordBot {
     private volatile ProximityVoice proximity;
 
     public ProximityVoice proximity() { return proximity; }
+
+    /** Pont vocal (bots Citizen Voix), null si aucun bot n'est configuré. */
+    private volatile VoiceRelay relay;
+
+    public VoiceRelay relay() { return relay; }
     /** Discord a répondu au dernier battement de cœur ? Sinon la connexion est morte : on se reconnecte. */
     private volatile boolean acked = true;
     private volatile long lastAttempt;
@@ -133,6 +138,7 @@ public class DiscordBot {
         exec.shutdownNow();
         interactions.shutdownNow();
         twitchExec.shutdownNow();
+        if (relay != null) relay.stop();
         if (proximity != null) proximity.stop();
     }
 
@@ -457,6 +463,14 @@ public class DiscordBot {
                 String botId = o.getAsJsonObject("user").get("id").getAsString();
                 if (cfg.vocalActif && proximity == null) proximity = new ProximityVoice(this, cfg);
                 if (proximity != null) proximity.setup(botId);
+                if (proximity != null && relay == null && cfg.vocalBots != null) {
+                    List<String> tokens = cfg.vocalBots.stream().map(String::trim).filter(x -> x.length() > 20).toList();
+                    if (!tokens.isEmpty()) {
+                        relay = new VoiceRelay(cfg, proximity, tokens);
+                        proximity.relay = relay;
+                        relay.start();
+                    }
+                }
                 connected = true;
                 lastError = "aucune";
                 CitizenDiscord.LOGGER.info("[CitizenDiscord] Bot Discord connecté : {}", botName);

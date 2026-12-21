@@ -1,0 +1,10 @@
+{
+  "name": "citizen-voicebridge",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "discord.js": "^14.22.1",
+    "@discordjs/voice": "^0.19.2",
+    "opusscript": "^0.1.1"
+  }
+}

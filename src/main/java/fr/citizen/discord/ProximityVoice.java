@@ -54,6 +54,8 @@ public final class ProximityVoice {
     private final Map<String, Long> emptySince = new HashMap<>();
     private final Set<String> warnedUnlinked = new HashSet<>();
     private volatile boolean ready;
+    /** Pont vocal (bots Citizen Voix), s'il est configuré : ses bots ne sont pas des joueurs. */
+    volatile VoiceRelay relay;
     private volatile String botUserId;
 
     ProximityVoice(DiscordBot bot, DiscordConfig cfg) {
@@ -156,6 +158,8 @@ public final class ProximityVoice {
     void onVoiceState(JsonObject s) {
         String user = DiscordBot.str(s, "user_id");
         if (user == null || user.equals(botUserId)) return;
+        VoiceRelay r = relay;
+        if (r != null && r.botUserIds().contains(user)) return;
         String ch = DiscordBot.str(s, "channel_id");
         if (ch == null) voice.remove(user);
         else voice.put(user, ch);
@@ -398,6 +402,38 @@ public final class ProximityVoice {
 
     private static void union(Map<String, String> parent, String a, String b) {
         parent.put(find(parent, a), find(parent, b));
+    }
+
+    /** Salons privés occupés -> membres (humains) présents. */
+    public Map<String, List<String>> humansByPrivateChannel(Set<String> exclude) {
+        Set<String> privateChannels = new HashSet<>(state.salons.values());
+        Map<String, List<String>> out = new HashMap<>();
+        for (Map.Entry<String, String> v : voice.entrySet()) {
+            if (privateChannels.contains(v.getValue()) && !exclude.contains(v.getKey())) {
+                out.computeIfAbsent(v.getValue(), k -> new ArrayList<>()).add(v.getKey());
+            }
+        }
+        return out;
+    }
+
+    /** Le membre est-il dans un salon de proximité (accueil compris) ? */
+    public boolean inProximityVoice(String discordId) {
+        String ch = voice.get(discordId);
+        return ch != null && (state.salons.containsValue(ch) || ch.equals(state.accueil));
+    }
+
+    /** Autorise un bot vocal à entrer dans un salon privé. */
+    void allowBot(String channel, String botId) {
+        if (botId == null) return;
+        try {
+            JsonObject body = new JsonObject();
+            body.addProperty("type", 1);
+            body.addProperty("allow", String.valueOf(VIEW | CONNECT | SPEAK));
+            body.addProperty("deny", "0");
+            bot.rest("PUT", "/channels/" + channel + "/permissions/" + botId, body);
+        } catch (Exception e) {
+            CitizenDiscord.LOGGER.warn("[CitizenDiscord] Pont vocal : accès au salon refusé ({})", e.getMessage());
+        }
     }
 
     /** Lien vers le salon d'accueil (affiché en jeu). */
