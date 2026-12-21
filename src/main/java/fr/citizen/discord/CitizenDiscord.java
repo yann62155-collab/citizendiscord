@@ -90,6 +90,24 @@ public class CitizenDiscord {
         return false;
     }
 
+    public static MinecraftServer server() { return server; }
+    public static DiscordBot bot() { return bot; }
+
+    private void onServerStarted(ServerStartedEvent event) {
+        server = event.getServer();
+        if (!server.isDedicatedServer()) return; // pas de bot en solo
+        startBot();
+    }
+
+    private void onServerStopping(ServerStoppingEvent event) {
+        stopBot();
+        server = null;
+    }
+
+    private void onRegisterCommands(RegisterCommandsEvent event) {
+        CDiscordCommand.register(event.getDispatcher());
+    }
+
     public static synchronized void startBot() {
         stopBot();
         DiscordConfig c = DiscordConfig.get();
