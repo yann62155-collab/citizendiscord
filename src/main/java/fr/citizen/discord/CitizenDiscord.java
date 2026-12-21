@@ -58,36 +58,36 @@ public class CitizenDiscord {
         voice.update(positions);
     }
 
-    /** À la connexion : rappel du chat vocal Discord pour ceux qui n'y sont pas. */
+    /**
+     * À la connexion : rappel du chat vocal Discord, seulement pour les joueurs console (Bedrock)
+     * qui n'y sont pas encore. Les joueurs PC ne reçoivent rien.
+     */
     private void onLogin(net.neoforged.neoforge.event.entity.player.PlayerEvent.PlayerLoggedInEvent event) {
-        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        if (!(event.getEntity() instanceof ServerPlayer player) || !isBedrock(player)) return;
         DiscordBot b = bot;
         ProximityVoice voice = b == null ? null : b.proximity();
         if (voice == null || !voice.ready() || voice.inVoice(player.getGameProfile().getName())) return;
-        String link = voice.lobbyLink();
-        if (link == null) return;
-        player.sendSystemMessage(Component.literal("§6🎙 Chat vocal de proximité : §erejoins le salon vocal sur Discord : ")
-                .append(Component.literal(link).withStyle(Style.EMPTY.withColor(ChatFormatting.AQUA).withUnderlined(true)
-                        .withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, link))
-                        .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal("Ouvrir Discord"))))));
+        DiscordConfig c = DiscordConfig.get();
+        // sur console les liens ne sont pas cliquables : on donne le chemin à suivre dans Discord
+        player.sendSystemMessage(Component.literal("§6§l🎙 Chat vocal de proximité\n"
+                + "§eOuvre §fDiscord§e (téléphone, Xbox ou PlayStation), serveur §fCitizen§e,\n"
+                + "§erejoins le salon §f" + c.vocalSalonAccueil + "§e ou clique sur §f« Créer un chat vocal »§e dans §f" + c.vocalSalonTexte + "§e.\n"
+                + "§7Les joueurs proches de toi en jeu te rejoindront automatiquement."));
     }
 
-    public static MinecraftServer server() { return server; }
-    public static DiscordBot bot() { return bot; }
-
-    private void onServerStarted(ServerStartedEvent event) {
-        server = event.getServer();
-        if (!server.isDedicatedServer()) return; // pas de bot en solo
-        startBot();
-    }
-
-    private void onServerStopping(ServerStoppingEvent event) {
-        stopBot();
-        server = null;
-    }
-
-    private void onRegisterCommands(RegisterCommandsEvent event) {
-        CDiscordCommand.register(event.getDispatcher());
+    /** Joueur console : demandé à Citizen Bedrock s'il est installé, sinon reconnu au préfixe de son pseudo. */
+    public static boolean isBedrock(ServerPlayer player) {
+        try {
+            Class<?> c = Class.forName("fr.citizen.bedrock.BedrockPlayers");
+            Object r = c.getMethod("isBedrock", ServerPlayer.class).invoke(null, player);
+            if (r instanceof Boolean bool) return bool;
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+        }
+        String name = player.getGameProfile().getName();
+        for (String p : DiscordConfig.get().prefixesConsole) {
+            if (!p.isEmpty() && name.startsWith(p)) return true;
+        }
+        return false;
     }
 
     public static synchronized void startBot() {

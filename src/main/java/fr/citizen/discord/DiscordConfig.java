@@ -144,7 +144,8 @@ public class DiscordConfig {
     public String vocalMessageBouton = "## 🎙️ Chat vocal de proximité\n"
             + "Clique sur **Créer un chat vocal** (ou rejoins le salon **🎙️ Rejoindre la proximité**) : tu reçois ton salon vocal privé.\n"
             + "En jeu, les joueurs proches de toi te rejoignent automatiquement dans ton salon, et repartent quand vous vous éloignez.\n"
-            + "Fonctionne sur **PC** et sur **console / téléphone** (Discord sur ton téléphone). Ton pseudo doit être lié avec `/pseudo`.";
+            + "Sur **Xbox / PlayStation** : rejoins simplement le salon **🎙️ Rejoindre la proximité** (depuis Discord sur la console, ou depuis ton téléphone puis « Rejoindre sur Xbox / PlayStation »), le bot t'emmène dans ton salon.\n"
+            + "Fonctionne aussi sur **PC** et **téléphone**. Ton pseudo doit être lié avec `/pseudo`.";
     @SerializedName("vocal_suppression_salon_vide_secondes")
     public int vocalSuppressionSecondes = 120;
 
