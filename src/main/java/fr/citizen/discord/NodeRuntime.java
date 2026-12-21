@@ -99,6 +99,15 @@ final class NodeRuntime {
                 in.skipNBytes(padded - size);
                 continue;
             }
+            if (type == 'x') { // en-tête pax : nom long du fichier suivant
+                String pax = new String(in.readNBytes((int) size), StandardCharsets.UTF_8);
+                in.skipNBytes(padded - size);
+                for (String rec : pax.split("\n")) {
+                    int eq = rec.indexOf(" path=");
+                    if (eq >= 0) longName = rec.substring(eq + 6);
+                }
+                continue;
+            }
             Path target = base.resolve(name).normalize();
             if (!target.startsWith(base)) throw new IOException("archive invalide");
             if (type == '5') {
