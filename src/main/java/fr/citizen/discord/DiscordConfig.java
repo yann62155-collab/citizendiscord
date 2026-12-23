@@ -153,6 +153,19 @@ public class DiscordConfig {
     @SerializedName("vocal_bots_tokens")
     public List<String> vocalBots = new ArrayList<>();
 
+    /** Message privé envoyé à un joueur qui enregistre un gamertag console (Bedrock) avec /pseudo. */
+    @SerializedName("vocal_message_console")
+    public String vocalMessageConsole = "## 🎙️ Chat vocal de proximité — joueurs console\n"
+            + "Bienvenue **%pseudo%** ! Sur Citizen, le chat vocal des joueurs console passe par **Discord**.\n\n"
+            + "**1.** Ouvre Discord (téléphone, Xbox, PlayStation ou PC) sur le serveur **Citizen**.\n"
+            + "**2.** Rejoins le salon vocal **%accueil%** : %salon%\n"
+            + "   *(ou clique sur « Créer un chat vocal » dans **%salon_texte%**)*\n"
+            + "**3.** Le bot te met dans **ton salon vocal privé**.\n"
+            + "**4.** Lance Minecraft et rejoins le serveur : les joueurs proches de toi en jeu te rejoignent automatiquement dans ton salon, "
+            + "et repartent quand vous vous éloignez. Les joueurs PC proches sont aussi entendus grâce aux bots Citizen Voix.\n\n"
+            + "🎮 **Xbox / PlayStation** : depuis Discord sur ton téléphone, rejoins le salon puis choisis « Rejoindre sur Xbox / PlayStation ».\n"
+            + "💡 Garde le jeu et Discord ouverts en même temps. Ton micro Discord est ta voix en jeu.";
+
     @SerializedName("vocal_suppression_salon_vide_secondes")
     public int vocalSuppressionSecondes = 120;
 

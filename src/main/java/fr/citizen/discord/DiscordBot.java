@@ -1386,6 +1386,13 @@ public class DiscordBot {
             reply(i, "📜 Pseudo **" + pseudo + "** (" + plat + ")" + replaced + " enregistré. "
                     + (forOther ? who + " sera" : "Tu seras") + " whitelisté dès réception du rôle **" + cfg.nomRole + "**.");
         }
+        // joueur console : marche à suivre du chat vocal de proximité, en message privé
+        if (console && cfg.vocalActif && cfg.vocalMessageConsole != null && !cfg.vocalMessageConsole.isBlank()) {
+            ProximityVoice pv = proximity;
+            String lobby = pv != null && pv.lobbyLink() != null ? pv.lobbyLink() : "le salon **" + cfg.vocalSalonAccueil + "**";
+            sendPrivate(targetId, cfg.vocalMessageConsole.replace("%pseudo%", pseudo).replace("%salon%", lobby)
+                    .replace("%salon_texte%", cfg.vocalSalonTexte).replace("%accueil%", cfg.vocalSalonAccueil));
+        }
         if (staff && forOther) {
             log("🔗 <@" + authorId + "> a lié **" + pseudo + "** (" + plat + ")" + replaced + " à <@" + targetId + ">");
             if (cfg.messagePriveLien != null && !cfg.messagePriveLien.isBlank())
