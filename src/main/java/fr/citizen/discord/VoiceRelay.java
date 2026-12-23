@@ -81,8 +81,21 @@ public final class VoiceRelay {
             pb.environment().put("CITIZEN_PORT", String.valueOf(server.getLocalPort()));
             process = pb.start();
             pipeOutput(process.getInputStream());
-            server.setSoTimeout(60_000);
-            Socket socket = server.accept();
+            // attend que le pont Node se connecte ; s'il s'arrête avant, on dit pourquoi
+            server.setSoTimeout(1000);
+            Socket socket = null;
+            long deadline = System.currentTimeMillis() + 90_000;
+            while (socket == null) {
+                try {
+                    socket = server.accept();
+                } catch (java.net.SocketTimeoutException timeout) {
+                    if (!process.isAlive()) {
+                        Thread.sleep(300);
+                        throw new IOException("Node.js s'est arrêté (code " + process.exitValue() + ")" + lastLines());
+                    }
+                    if (System.currentTimeMillis() > deadline) throw new IOException("Node.js ne répond pas" + lastLines());
+                }
+            }
             socket.setTcpNoDelay(true);
             out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 65536));
             hookCitizenVoix();
@@ -99,12 +112,31 @@ public final class VoiceRelay {
         }
     }
 
+    private final java.util.ArrayDeque<String> output = new java.util.ArrayDeque<>();
+
+    private String lastLines() {
+        synchronized (output) {
+            if (output.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder(" — derniers messages :");
+            for (String l : output) {
+                String t = l.strip();
+                if (!t.isEmpty()) sb.append("\n    ").append(t.length() > 220 ? t.substring(0, 220) + "…" : t);
+            }
+            return sb.toString();
+        }
+    }
+
     private void pipeOutput(InputStream in) {
         Thread t = new Thread(() -> {
             try (var r = new java.io.BufferedReader(new java.io.InputStreamReader(in, StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = r.readLine()) != null) {
-                    if (!line.contains("Token") && !line.contains("token")) CitizenDiscord.LOGGER.info("[PontVocal] {}", line);
+                    for (String tk : tokens) if (tk != null && tk.length() > 8) line = line.replace(tk, "***");
+                    synchronized (output) {
+                        output.addLast(line);
+                        while (output.size() > 12) output.removeFirst();
+                    }
+                    CitizenDiscord.LOGGER.info("[PontVocal] {}", line);
                 }
             } catch (IOException ignored) {
             }
