@@ -74,7 +74,8 @@ public final class VoiceRelay {
         try {
             Path node = NodeRuntime.ensureNode();
             Path dir = NodeRuntime.ensureBridge(node);
-            server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+            // 127.0.0.1 en dur : sur certains hébergeurs Java prend ::1 (IPv6) et Node ne le trouve pas
+            server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
             ProcessBuilder pb = new ProcessBuilder(node.toString(), "bot.js").directory(dir.toFile()).redirectErrorStream(true);
             pb.environment().put("CITIZEN_TOKENS", new com.google.gson.Gson().toJson(tokens));
             pb.environment().put("CITIZEN_GUILD", cfg.idServeurDiscord);

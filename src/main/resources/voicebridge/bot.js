@@ -105,8 +105,13 @@ function onAudio(index, pcm) {
   if (bot && bot.stream && bot.stream.writableLength < FRAME * 20) bot.stream.write(pcm);
 }
 
+let connected = false;
+let attempts = 0;
+
 function connectBridge() {
+  attempts++;
   socket = net.connect(port, '127.0.0.1');
+  socket.on('connect', () => { connected = true; });
   let buffer = Buffer.alloc(0);
   socket.on('data', (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
@@ -124,8 +129,13 @@ function connectBridge() {
     }
   });
   // le mod s'arrête : le pont aussi
-  socket.on('close', () => process.exit(0));
-  socket.on('error', () => process.exit(0));
+  socket.on('close', () => { if (connected) process.exit(0); });
+  socket.on('error', (e) => {
+    if (connected) process.exit(0);
+    console.error(`Liaison avec le serveur impossible (127.0.0.1:${port}) : ${e.code || e.message}`);
+    if (attempts < 10) setTimeout(connectBridge, 1000);
+    else process.exit(3);
+  });
 }
 
 async function main() {
