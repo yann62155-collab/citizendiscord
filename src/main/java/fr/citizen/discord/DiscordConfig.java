@@ -68,6 +68,10 @@ public class DiscordConfig {
     @SerializedName("lien_discord")
     public String lienDiscord = "https://discord.gg/TON_INVITATION";
 
+    /** Salon vers lequel pointent les liens de parrainage (/lien). Vide = salon d'accueil du Discord. */
+    @SerializedName("id_salon_invitation")
+    public String idSalonInvitation = "";
+
     @SerializedName("id_salon_logs")
     public String idSalonLogs = "";
 

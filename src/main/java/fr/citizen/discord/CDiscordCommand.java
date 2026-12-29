@@ -22,6 +22,8 @@ public final class CDiscordCommand {
                     DiscordConfig.load();
                     WhitelistStore.load();
                     ContestStore.load();
+        ReferralStore.load();
+        GiveawayStore.load();
                     StreamerStore.load();
                     if (ctx.getSource().getServer().isDedicatedServer()) CitizenDiscord.startBot();
                     ok(ctx, "§aConfiguration rechargée, bot Discord relancé.");

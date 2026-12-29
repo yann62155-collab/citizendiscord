@@ -479,6 +479,8 @@ public class DiscordBot {
                         try { resolveRole(); } catch (Exception e) { error("Rôle introuvable : " + e.getMessage()); }
                     }
                     resolveStaffRoles();
+                    refreshInvites();
+                    scheduleGiveaways();
                     registerSlashCommandsWithRetry(generation.get(), 0);
                     fullSync();
                 });
@@ -493,6 +495,7 @@ public class DiscordBot {
             case "GUILD_MEMBER_ADD" -> {
                 JsonObject o = d.getAsJsonObject();
                 if (cfg.idServeurDiscord.equals(str(o, "guild_id"))) exec.execute(() -> {
+                    creditReferral(o);
                     giveNewcomerRole(o);
                     handleStreamerMember(o);
                 });
@@ -505,6 +508,7 @@ public class DiscordBot {
                         if (cfg.retirerSiQuitte) removeMember(id, "a quitté le Discord");
                         StreamerStore.remove(id);
                         StreamerStore.unmarkWelcomeSent(id);
+                        ReferralStore.markLeft(id);
                     });
                 }
             }
@@ -708,6 +712,17 @@ public class DiscordBot {
 
             all.add(command("concours-fin", "Staff : terminer le concours en cours et annoncer le vainqueur", new JsonArray(), true));
 
+            JsonArray gaOpts = new JsonArray();
+            gaOpts.add(option(3, "lot", "Ce qu'on gagne", true, 1, 200));
+            gaOpts.add(option(3, "temps", "Durée : 30m, 2h, 1j, 1h30…", true, 1, 20));
+            JsonObject nb = option(4, "gagnants", "Nombre de gagnants (1 par défaut)", false, 0, 0);
+            nb.addProperty("min_value", 1);
+            nb.addProperty("max_value", 20);
+            gaOpts.add(nb);
+            all.add(command("giveaway", "Staff : lancer un giveaway dans ce salon (une réaction 🎉 = une participation)", gaOpts, true));
+
+            all.add(command("lien", "Ton lien de parrainage Discord et le nombre de personnes invitées", new JsonArray(), false));
+
             rest("PUT", "/applications/" + appId + "/guilds/" + cfg.idServeurDiscord + "/commands", all);
             return true;
         } catch (Exception e) {
@@ -827,7 +842,7 @@ public class DiscordBot {
             }
             if (itype != 2) return;
             String name = str(data, "name");
-            if (!List.of("pseudo", "pseudo-voir", "pseudo-retirer", "streameur", "twitch-ajouter", "concours", "points", "concours-fin").contains(name)) return;
+            if (!List.of("pseudo", "pseudo-voir", "pseudo-retirer", "streameur", "twitch-ajouter", "concours", "points", "concours-fin", "giveaway", "lien").contains(name)) return;
             defer(i); // répond tout de suite à Discord (« Citizen réfléchit… »), le vrai message arrive juste après
             JsonObject member = i.getAsJsonObject("member");
             if (member == null) { reply(i, "Utilise cette commande sur le serveur Discord Citizen."); return; }
@@ -841,6 +856,11 @@ public class DiscordBot {
                     if (!staff) { reply(i, "❌ Commande réservée au staff."); return; }
                     cmdVoir(i, opts.get("membre"));
                 }
+                case "giveaway" -> {
+                    if (!staff) { reply(i, "❌ Commande réservée au staff."); return; }
+                    cmdGiveaway(i, authorId, str(i, "channel_id"), opts);
+                }
+                case "lien" -> cmdLien(i, authorId);
                 case "concours", "points", "concours-fin" -> {
                     if (!staff) { reply(i, "❌ Commande réservée au staff."); return; }
                     if ("concours".equals(name)) cmdConcours(i, authorId, str(i, "channel_id"), opts);
@@ -1573,6 +1593,267 @@ public class DiscordBot {
     private static int parseInt(String s, int def) {
         if (s == null) return def;
         try { return Integer.parseInt(s.trim()); } catch (NumberFormatException e) { return def; }
+    }
+
+    // ------------------------------------------------------------------ giveaways (/giveaway)
+
+    private static final String GIFT = "🎉";
+    private static final String GIFT_URL = "%F0%9F%8E%89";
+    private static final Pattern DURATION = Pattern.compile("(\\d+)\\s*(sem|semaines?|w|j|jours?|d|h|heures?|min|minutes?|m|s|sec|secondes?)", Pattern.CASE_INSENSITIVE);
+    private final Set<String> scheduledGiveaways = ConcurrentHashMap.newKeySet();
+
+    /** « 30m », « 2h », « 1j », « 1h30 », « 2 jours »… → millisecondes (0 si illisible). */
+    static long parseDuration(String s) {
+        if (s == null) return 0;
+        String t = s.trim().toLowerCase(Locale.ROOT).replace(" ", "");
+        if (t.matches("\\d+")) return Long.parseLong(t) * 60_000L; // nombre seul = minutes
+        Matcher m = DURATION.matcher(t);
+        long total = 0;
+        int end = 0;
+        while (m.find()) {
+            long n = Long.parseLong(m.group(1));
+            String u = m.group(2);
+            long unit = u.startsWith("sem") || u.equals("w") ? 604_800_000L
+                    : u.startsWith("j") || u.equals("d") ? 86_400_000L
+                    : u.startsWith("h") ? 3_600_000L
+                    : u.startsWith("min") || u.equals("m") ? 60_000L
+                    : 1_000L;
+            total += n * unit;
+            end = m.end();
+        }
+        // « 1h30 » : les minutes après les heures
+        if (end > 0 && end < t.length() && t.substring(end).matches("\\d+")) total += Long.parseLong(t.substring(end)) * 60_000L;
+        return total;
+    }
+
+    private void cmdGiveaway(JsonObject i, String authorId, String channelId, Map<String, String> opts) throws Exception {
+        String lot = opts.getOrDefault("lot", "").trim();
+        long duration = parseDuration(opts.get("temps"));
+        int winners = Math.max(1, Math.min(20, parseInt(opts.get("gagnants"), 1)));
+        if (lot.isEmpty()) { reply(i, "❌ Indique le lot à gagner."); return; }
+        if (duration < 10_000 || duration > 60L * 86_400_000L) {
+            reply(i, "❌ Durée invalide. Exemples : `30m`, `2h`, `1j`, `1h30` (entre 10 secondes et 60 jours).");
+            return;
+        }
+        if (channelId == null) { reply(i, "❌ Salon introuvable."); return; }
+
+        GiveawayStore.Giveaway g = new GiveawayStore.Giveaway();
+        g.lot = lot;
+        g.winners = winners;
+        g.endAt = System.currentTimeMillis() + duration;
+        g.channelId = channelId;
+        g.startedBy = authorId;
+
+        JsonObject body = new JsonObject();
+        body.add("embeds", one(giveawayEmbed(g, null)));
+        body.add("allowed_mentions", noMentions());
+        JsonElement res;
+        try {
+            res = rest("POST", "/channels/" + channelId + "/messages", body);
+        } catch (Exception e) {
+            reply(i, "❌ Je n'arrive pas à écrire dans ce salon : donne au bot « Envoyer des messages », « Intégrer des liens » et « Ajouter des réactions ».");
+            return;
+        }
+        g.messageId = res.getAsJsonObject().get("id").getAsString();
+        try { rest("PUT", "/channels/" + channelId + "/messages/" + g.messageId + "/reactions/" + GIFT_URL + "/@me", null); }
+        catch (Exception e) { CitizenDiscord.LOGGER.warn("[CitizenDiscord] Réaction du giveaway impossible : {}", e.getMessage()); }
+        GiveawayStore.add(g);
+        scheduleGiveaway(g);
+        reply(i, "✅ Giveaway lancé : **" + lot + "** (fin <t:" + g.endAt / 1000 + ":R>). Chaque réaction " + GIFT + " = une participation.");
+        log("🎉 <@" + authorId + "> a lancé un giveaway : **" + lot + "** dans <#" + channelId + ">");
+    }
+
+    /** Programme la fin de chaque giveaway en cours (au démarrage et à chaque reconnexion). */
+    private void scheduleGiveaways() {
+        for (GiveawayStore.Giveaway g : GiveawayStore.all()) scheduleGiveaway(g);
+    }
+
+    private void scheduleGiveaway(GiveawayStore.Giveaway g) {
+        if (!scheduledGiveaways.add(g.messageId)) return;
+        long delay = Math.max(0, g.endAt - System.currentTimeMillis());
+        exec.schedule(() -> endGiveaway(g.messageId), delay, TimeUnit.MILLISECONDS);
+    }
+
+    private void endGiveaway(String messageId) {
+        if (!connected) { // on réessaie dès que le bot est revenu
+            exec.schedule(() -> endGiveaway(messageId), 30, TimeUnit.SECONDS);
+            return;
+        }
+        GiveawayStore.Giveaway g = GiveawayStore.remove(messageId);
+        scheduledGiveaways.remove(messageId);
+        if (g == null) return;
+        try {
+            List<String> participants = new ArrayList<>();
+            String after = "0";
+            while (true) {
+                JsonElement page = rest("GET", "/channels/" + g.channelId + "/messages/" + g.messageId
+                        + "/reactions/" + GIFT_URL + "?limit=100&after=" + after, null);
+                if (page == null || !page.isJsonArray() || page.getAsJsonArray().isEmpty()) break;
+                for (JsonElement e : page.getAsJsonArray()) {
+                    JsonObject u = e.getAsJsonObject();
+                    after = u.get("id").getAsString();
+                    if (u.has("bot") && u.get("bot").getAsBoolean()) continue;
+                    participants.add(after);
+                }
+                if (page.getAsJsonArray().size() < 100) break;
+            }
+            Collections.shuffle(participants, new java.security.SecureRandom());
+            List<String> won = participants.subList(0, Math.min(g.winners, participants.size()));
+
+            JsonObject edit = new JsonObject();
+            edit.add("embeds", one(giveawayEmbed(g, won)));
+            edit.add("allowed_mentions", noMentions());
+            try { rest("PATCH", "/channels/" + g.channelId + "/messages/" + g.messageId, edit); } catch (Exception ignored) {}
+
+            JsonObject msg = new JsonObject();
+            JsonArray ping = new JsonArray();
+            if (won.isEmpty()) {
+                msg.addProperty("content", "😕 Giveaway **" + g.lot + "** terminé : personne n'a participé.");
+            } else {
+                List<String> mentions = new ArrayList<>();
+                for (String id : won) { mentions.add("<@" + id + ">"); ping.add(id); }
+                msg.addProperty("content", "🎉 Félicitations " + String.join(", ", mentions) + " ! Tu remportes **" + g.lot
+                        + "** (" + participants.size() + " participant" + (participants.size() > 1 ? "s" : "") + "). Contacte le staff pour récupérer ton lot.");
+            }
+            JsonObject mentions = new JsonObject();
+            mentions.add("parse", new JsonArray());
+            mentions.add("users", ping);
+            msg.add("allowed_mentions", mentions);
+            JsonObject ref = new JsonObject();
+            ref.addProperty("message_id", g.messageId);
+            ref.addProperty("fail_if_not_exists", false);
+            msg.add("message_reference", ref);
+            rest("POST", "/channels/" + g.channelId + "/messages", msg);
+            log("🎉 Giveaway **" + g.lot + "** terminé : " + (won.isEmpty() ? "aucun participant" : String.join(", ", won.stream().map(id -> "<@" + id + ">").toList())));
+        } catch (Exception e) {
+            CitizenDiscord.LOGGER.warn("[CitizenDiscord] Fin du giveaway impossible : {}", e.getMessage());
+            log("⚠️ Le giveaway **" + g.lot + "** n'a pas pu être tiré au sort (message supprimé ?).");
+        }
+    }
+
+    private static JsonObject giveawayEmbed(GiveawayStore.Giveaway g, List<String> winners) {
+        JsonObject embed = new JsonObject();
+        embed.addProperty("title", "🎉 GIVEAWAY — " + g.lot);
+        StringBuilder d = new StringBuilder();
+        if (winners == null) {
+            d.append("Réagis avec ").append(GIFT).append(" pour participer !\n\n")
+                    .append("⏳ Fin <t:").append(g.endAt / 1000).append(":R> (<t:").append(g.endAt / 1000).append(":f>)\n")
+                    .append("🏆 ").append(g.winners).append(" gagnant").append(g.winners > 1 ? "s" : "");
+            embed.addProperty("color", 0xC9A227);
+        } else {
+            d.append("Giveaway terminé.\n\n🏆 ")
+                    .append(winners.isEmpty() ? "Aucun participant" : "Gagnant" + (winners.size() > 1 ? "s" : "") + " : "
+                            + String.join(", ", winners.stream().map(id -> "<@" + id + ">").toList()));
+            embed.addProperty("color", 0x8B1A1A);
+        }
+        d.append("\n\nLancé par <@").append(g.startedBy).append(">");
+        embed.addProperty("description", d.toString());
+        JsonObject footer = new JsonObject();
+        footer.addProperty("text", winners == null ? "Une réaction = une participation" : "Giveaway terminé");
+        embed.add("footer", footer);
+        return embed;
+    }
+
+    private static JsonArray one(JsonObject o) { JsonArray a = new JsonArray(); a.add(o); return a; }
+
+    private static JsonObject noMentions() { JsonObject m = new JsonObject(); m.add("parse", new JsonArray()); return m; }
+
+    // ------------------------------------------------------------------ parrainage (/lien)
+
+    /** Nombre d'utilisations de chaque invitation, pour savoir par laquelle un nouveau membre est arrivé. */
+    private final Map<String, Integer> inviteUses = new ConcurrentHashMap<>();
+
+    private Map<String, Integer> fetchInviteUses() throws Exception {
+        Map<String, Integer> out = new HashMap<>();
+        JsonElement res = rest("GET", "/guilds/" + cfg.idServeurDiscord + "/invites", null);
+        if (res != null && res.isJsonArray()) {
+            for (JsonElement e : res.getAsJsonArray()) {
+                JsonObject inv = e.getAsJsonObject();
+                out.put(inv.get("code").getAsString(), inv.has("uses") ? inv.get("uses").getAsInt() : 0);
+            }
+        }
+        return out;
+    }
+
+    private void refreshInvites() {
+        try {
+            Map<String, Integer> now = fetchInviteUses();
+            inviteUses.clear();
+            inviteUses.putAll(now);
+        } catch (Exception e) {
+            CitizenDiscord.LOGGER.warn("[CitizenDiscord] Invitations illisibles (le bot doit avoir « Gérer le serveur ») : {}", e.getMessage());
+        }
+    }
+
+    /** Nouveau membre : quelle invitation de parrainage a servi ? */
+    private void creditReferral(JsonObject member) {
+        try {
+            JsonObject user = member.getAsJsonObject("user");
+            if (user == null || (user.has("bot") && user.get("bot").getAsBoolean())) return;
+            String newId = user.get("id").getAsString();
+            Map<String, Integer> now = fetchInviteUses();
+            String sponsor = null;
+            for (Map.Entry<String, Integer> e : now.entrySet()) {
+                int before = inviteUses.getOrDefault(e.getKey(), 0);
+                if (e.getValue() > before) {
+                    String owner = ReferralStore.ownerOf(e.getKey());
+                    if (owner != null) { sponsor = owner; break; }
+                }
+            }
+            inviteUses.clear();
+            inviteUses.putAll(now);
+            if (sponsor != null && ReferralStore.credit(sponsor, newId)) {
+                int[] c = ReferralStore.counts(sponsor);
+                log("🤝 <@" + newId + "> a rejoint le Discord grâce à <@" + sponsor + "> (" + c[0] + " invitation" + (c[0] > 1 ? "s" : "") + ")");
+            }
+        } catch (Exception e) {
+            CitizenDiscord.LOGGER.warn("[CitizenDiscord] Parrainage non comptabilisé : {}", e.getMessage());
+        }
+    }
+
+    /**
+     * Lien de parrainage d'un membre (créé à la première demande).
+     * @return { lien, total, encore présents } ou null si Discord refuse
+     */
+    public Object[] referral(String memberId, String fallbackChannel) throws Exception {
+        String code = ReferralStore.codeOf(memberId);
+        if (code != null && !inviteUses.isEmpty() && !inviteUses.containsKey(code)) code = null; // invitation supprimée
+        if (code == null) {
+            String channel = cfg.idSalonInvitation != null && !cfg.idSalonInvitation.isBlank() ? cfg.idSalonInvitation : null;
+            if (channel == null) {
+                JsonElement guild = rest("GET", "/guilds/" + cfg.idServeurDiscord, null);
+                JsonObject go = guild != null && guild.isJsonObject() ? guild.getAsJsonObject() : null;
+                channel = str(go, "system_channel_id");
+                if (channel == null) channel = str(go, "rules_channel_id");
+            }
+            if (channel == null) channel = fallbackChannel;
+            if (channel == null) return null;
+            JsonObject body = new JsonObject();
+            body.addProperty("max_age", 0);
+            body.addProperty("max_uses", 0);
+            body.addProperty("unique", true);
+            JsonElement inv = rest("POST", "/channels/" + channel + "/invites", body);
+            code = inv.getAsJsonObject().get("code").getAsString();
+            ReferralStore.setCode(memberId, code);
+            inviteUses.put(code, 0);
+        }
+        int[] c = ReferralStore.counts(memberId);
+        return new Object[]{"https://discord.gg/" + code, c[0], c[1]};
+    }
+
+    private void cmdLien(JsonObject i, String authorId) throws Exception {
+        Object[] r;
+        try {
+            r = referral(authorId, str(i, "channel_id"));
+        } catch (Exception e) {
+            reply(i, "❌ Impossible de créer ton lien : le bot doit avoir la permission « Créer une invitation ».");
+            return;
+        }
+        if (r == null) { reply(i, "❌ Impossible de créer ton lien pour le moment."); return; }
+        int total = (int) r[1], here = (int) r[2];
+        reply(i, "🤝 **Ton lien de parrainage Citizen :**\n" + r[0] + "\n\n"
+                + "👥 Personnes invitées : **" + total + "**" + (total != here ? " (" + here + " encore sur le Discord)" : "") + "\n"
+                + "Partage ce lien : chaque personne qui rejoint le Discord avec est comptée pour toi.");
     }
 
     /** Envoie un message privé au membre. @return false si ses MP sont fermés */

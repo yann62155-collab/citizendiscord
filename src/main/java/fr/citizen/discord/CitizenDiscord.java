@@ -32,6 +32,8 @@ public class CitizenDiscord {
         DiscordConfig.load();
         WhitelistStore.load();
         ContestStore.load();
+        ReferralStore.load();
+        GiveawayStore.load();
         StreamerStore.load();
         NeoForge.EVENT_BUS.addListener(this::onServerStarted);
         NeoForge.EVENT_BUS.addListener(this::onServerStopping);
@@ -117,6 +119,7 @@ public class CitizenDiscord {
 
     private void onRegisterCommands(RegisterCommandsEvent event) {
         CDiscordCommand.register(event.getDispatcher());
+        LienCommand.register(event.getDispatcher());
     }
 
     public static synchronized void startBot() {
